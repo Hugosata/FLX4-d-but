@@ -522,17 +522,36 @@ VIEWS.set = () => {
     }
     let clock = 0, startPos = A(out[0]).down0; const rows = [];
     out.forEach((t, i) => { const a = A(t); let tr = null; if (i < out.length - 1){ const pl = AU.plans(t, out[i+1]); tr = pl.list[0]; }
-      rows.push({t, a, clock, tr, next: out[i+1]});
+      rows.push({t, a, clock, tr, next: out[i+1], sp: startPos});
       if (tr){ const at = AU.barT(a, tr.S + (tr.bAt||0)); clock += Math.max(60, at - startPos); startPos = AU.barT(A(out[i+1]), tr.bStart); } });
     S.stats.sets++; badge('set'); save();
     $('#sOut').innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><h2>${out.length} morceaux · ≈ ${Math.round((clock + 240)/60)} min</h2><span class="mute small">${out.length < pool.length ? (pool.length - out.length) + ' morceaux gardés en réserve' : 'Toute ta bibliothèque est utilisée'}</span></div>
       ${clock + 240 < dur*0.8 ? `<p class="setupnote" style="margin-top:10px">Pas assez de morceaux pour ${dur/60} min : ajoute-en dans la bibliothèque (compte 1 morceau pour 3 à 4 minutes).</p>` : ''}
       <div class="curve">${rows.map(r => `<i style="height:${Math.round(20 + r.a.energy*80)}%" title="${esc(r.t.name)}"></i>`).join('')}</div><p class="cap">Énergie de chaque morceau, dans l'ordre du set.</p>
       <div class="setl" style="margin-top:10px">${rows.map((r, i) => `<div class="si"><div class="tm">${fmt(r.clock)}</div><div><b>${i+1}. ${esc(r.t.name)}</b><div class="mute small">${r.a.bpm} BPM · ${esc(r.a.cam)} · énergie ${Math.round(r.a.energy*100)}</div>
-        ${r.tr ? `<div class="trans">Vers le suivant : <b class="y">${esc(D.TECH[r.tr.id].n)}</b>, lance-le quand celui-ci est à <b>${fmt(AU.barT(r.a, r.tr.S + (r.tr.bAt||0)))}</b></div>` : ''}</div>
-        <div>${r.next ? `<a class="btn sm" href="#mixer" data-pair="${esc(r.t.id)}|${esc(r.next.id)}">Détails</a>` : ''}</div></div>`).join('')}</div></div>`;
+        ${r.tr ? transBlock(r, i) : ''}</div>
+        <div>${r.next ? `<a class="btn sm" href="#mixer" data-pair="${esc(r.t.id)}|${esc(r.next.id)}">Mixer 2 sons</a>` : ''}</div></div>`).join('')}</div>
+      <div class="row" style="margin-top:14px"><button id="sCopy">Copier la feuille de set</button><span class="small mute">À coller dans tes notes, pour l'avoir à côté du FLX4.</span></div></div>`;
+    setRows = rows;
   };
-  app.addEventListener('click', e => { const p = e.target.closest('[data-pair]'); if (p){ const [a, b] = p.dataset.pair.split('|'); S.sel.a = a; S.sel.b = b; save(); } });
+  let setRows = [];
+  function transBlock(r, i){
+    const a = r.a, b = A(r.next), tr = r.tr, sc = AU.score(r.t, r.next), pct = Math.round((a.bpm/b.bpm - 1)*1000)/10;
+    const at = AU.barT(a, tr.S + (tr.bAt||0)), next = r.clock + Math.max(0, at - r.sp);
+    const tempo = !tr.match ? 'Tempo : pas besoin de caler, les deux morceaux ne jouent pas ensemble.' : Math.abs(pct) < 0.1 ? 'Tempo : identique, rien à régler.' : `Tempo : mets le suivant à <b>${a.bpm} BPM</b> (TEMPO ${pct > 0 ? '+' : ''}${pct} %) ou appuie sur SYNC.`;
+    return `<div class="trans">Vers le suivant : <b class="y">${esc(D.TECH[tr.id].n)}</b> (${esc(tr.r.toLowerCase())}), lance-le quand celui-ci est à <b>${fmt(at)}</b>, mesure ${tr.S + (tr.bAt||0) + 1}</div>
+      <details style="margin-top:6px"><summary style="cursor:pointer;font-weight:600;font-size:15px">Détail de la transition</summary>
+       <div class="row" style="margin-top:8px"><span class="chip ${sc.t.ok ? (sc.t.easy ? 'ok' : 'mid') : 'no'}">Tempo ${sc.t.d} %</span><span class="chip ${sc.k.s >= 0.85 ? 'ok' : sc.k.s >= 0.6 ? 'mid' : sc.k.r === 'inconnue' ? '' : 'no'}">${esc(a.cam || '?')} → ${esc(b.cam || '?')} : ${esc(sc.k.txt)}</span><span class="chip">Énergie ${sc.de >= 0 ? '+' : ''}${sc.de}</span></div>
+       <ul class="small" style="margin:8px 0 0;padding-left:20px"><li>${tempo}</li><li>Prépare-le pendant que celui-ci joue : charge-le, pose un hot cue sur ${tr.bStart ? 'son drop (' + fmt(AU.barT(b, tr.bStart)) + ')' : 'son premier temps'}, LOW coupée.</li><li>Dans le set, la transition commence vers <b>${fmt(next)}</b>.</li></ul>
+       <div data-plans="${i}"></div></details>`;
+  }
+  app.addEventListener('toggle', e => { const d = e.target; if (d.tagName !== 'DETAILS' || !d.open) return; const box = d.querySelector('[data-plans]'); if (!box || box.dataset.done) return;
+    const r = setRows[+box.dataset.plans]; if (!r || !r.next) return; const pl = AU.plans(r.t, r.next);
+    box.innerHTML = '<p class="small mute" style="margin:10px 0 0">Toutes les façons d\'enchaîner, de la plus adaptée à la moins adaptée :</p>' + plansHTML(r.t, r.next, pl); box.dataset.done = 1;
+    box.onclick = ev => { const b = ev.target.closest('[data-sp]'); if (!b) return; try { AU.preview(r.t, r.next, pl.list[+b.dataset.sp]); S.stats.previews++; if (S.stats.previews >= 5) badge('preview'); save(); toast('Aperçu : 4 mesures du morceau, puis la transition'); } catch(err){ toast('Recharge les fichiers pour écouter'); } }; }, true);
+  app.addEventListener('click', async e => { const p = e.target.closest('[data-pair]'); if (p){ const [a, b] = p.dataset.pair.split('|'); S.sel.a = a; S.sel.b = b; save(); return; }
+    if (e.target.id === 'sCopy'){ const txt = setRows.map((r, i) => { let l = `${fmt(r.clock)}  ${i+1}. ${r.t.name} (${r.a.bpm} BPM, ${r.a.cam || '?'})`; if (r.tr) l += `\n        -> ${D.TECH[r.tr.id].n} : lance le suivant à ${fmt(AU.barT(r.a, r.tr.S + (r.tr.bAt||0)))} (mesure ${r.tr.S + (r.tr.bAt||0) + 1})`; return l; }).join('\n');
+      try { await navigator.clipboard.writeText('Mon set Premier Mix\n\n' + txt); toast('Feuille de set copiée'); } catch(err){ toast('Copie impossible dans ce navigateur'); } } });
 };
 
 /* ================= PLATINES ================= */

@@ -199,7 +199,7 @@ g.on .ring{animation:pulse 1.4s ease-in-out infinite}
 
 /* set */
 .setl{display:grid;gap:0}
-.si{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.si{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:12px;align-items:start;padding:12px 0;border-bottom:1px solid var(--line)}
 .si .tm{font-variant-numeric:tabular-nums;color:var(--mute);font-size:14px}
 .trans{grid-column:2/-1;font-size:14px;color:var(--mute);background:var(--panel2);border-radius:10px;padding:6px 10px;margin-top:6px}
 .curve{display:flex;align-items:flex-end;gap:4px;height:120px;margin-top:8px}
