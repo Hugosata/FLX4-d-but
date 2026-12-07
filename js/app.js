@@ -57,7 +57,7 @@ function parseLine(line){
 /* ================= routes ================= */
 const SEC = {
   learn:[['parcours','Parcours'],['oreille','Oreille'],['defi','Défi de la semaine']],
-  tools:[['bibliotheque','Bibliothèque'],['compatibles','Sons compatibles'],['mixer','Mixer 2 sons'],['set','Préparer un set']],
+  tools:[['compatibles','Trouve la suite'],['bibliotheque','Bibliothèque'],['mixer','Mixer 2 sons'],['set','Préparer un set']],
   create:[['platines','Platines virtuelles'],['studio','Studio']],
   help:[['depannage','Dépannage'],['glossaire','Glossaire'],['fiches','Fiches de révision'],['apropos','À propos']],
   me:[['profil','Profil']]
@@ -357,46 +357,88 @@ VIEWS.bibliotheque = () => {
 function trackOptions(sel, filter){ return tracks().filter(t => !filter || filter(t)).map(t => { const a = A(t); return `<option value="${esc(t.id)}"${t.id===sel?' selected':''}>${esc(t.name)} · ${a.bpm.toFixed(0)} · ${esc(a.cam)}</option>`; }).join(''); }
 function needTracks(n){ if (Object.keys(lib()).length >= n) return false; app.innerHTML = `<section class="view"><div class="empty"><h2>Il faut d'abord des morceaux</h2><p style="margin-top:8px">Ajoute au moins ${n} morceaux dans ta bibliothèque pour utiliser cet outil.</p><a class="btn pri" href="#bibliotheque">Aller à la bibliothèque</a></div></section>`; return true; }
 
-/* ================= SONS COMPATIBLES ================= */
+/* ================= TROUVE LA SUITE ================= */
+function plansHTML(ta, tb, pl, opt = {}){
+  const ready = !opt.noPlay && hasBuf(ta.id) && hasBuf(tb.id);
+  return `<div class="mlist" style="margin-top:10px">${pl.list.map((p, i) => `<div class="mcard ${p.c}"><div class="mhead"><div><span class="chip ${p.c}">${p.r}</span> <b style="font-size:17px;margin-left:6px">${esc(D.TECH[p.id].n)}</b> <span class="mute small">· niveau ${D.TECH[p.id].lv}</span></div>
+    ${ready ? `<button class="sm ${p.c==='no'?'':'pri'}" data-sp="${i}">Écouter l'aperçu</button>` : ''}</div>
+    <p class="mute small" style="margin:6px 0 0">${esc(p.why)}</p><ol>${p.steps.map(s => `<li>${s}</li>`).join('')}</ol></div>`).join('')}</div>`;
+}
 VIEWS.compatibles = () => {
-  if (needTracks(1)) return;
-  if (!S.sel.a || !lib()[S.sel.a]) S.sel.a = tracks()[0].id;
-  app.innerHTML = `<section class="view"><div class="vhead"><div><h1>Quels sons vont avec ?</h1><p>Choisis un morceau : l'outil classe tes autres titres du plus compatible au moins compatible, et te dit quand lancer le suivant.</p></div></div>
-   <div class="grid2"><label class="f">Morceau de départ<select id="cA">${trackOptions(S.sel.a)}</select></label><div class="card" id="cInfo" style="padding:12px 16px"></div></div>
-   <h2 style="margin:22px 0 10px">Dans ta bibliothèque</h2><div class="rank" id="rank"></div>
-   <h2 style="margin:26px 0 6px">Idées de morceaux connus</h2><p class="mute">Des titres à aller chercher, autour du même tempo. BPM approximatifs : vérifie-les dans rekordbox.</p>
-   <div class="row" style="margin-top:10px"><select id="style" aria-label="Style"><option>House</option><option>Afro house</option><option>Tech house</option><option>French touch</option><option>House commerciale</option><option>Rap FR</option><option>Tous styles</option></select><button class="pri" id="askAI" hidden>Demander des idées à Claude</button></div>
-   <div class="ideas" id="ideas"></div></section>`;
-  const draw = () => {
-    const ta = lib()[S.sel.a], a = A(ta);
-    $('#cInfo').innerHTML = `<div class="row" style="justify-content:space-between"><span><span class="mute small">BPM</span><br><b style="font-size:22px">${a.bpm}</b></span><span><span class="mute small">Clé</span><br><b style="font-size:22px">${esc(a.cam)}</b></span><span><span class="mute small">Énergie</span><br><span class="ebar"><i style="width:${a.energy*100}%"></i></span></span><span><span class="mute small">Outro à</span><br><b>${fmt(AU.barT(a, a.outro))}</b></span></div>`;
-    const others = tracks().filter(t => t.id !== ta.id).map(t => ({t, sc: AU.score(ta, t)})).sort((x,y) => y.sc.s - x.sc.s);
-    if (!others.length){ $('#rank').innerHTML = '<div class="empty">Ajoute d\'autres morceaux pour les comparer.</div>'; }
-    else $('#rank').innerHTML = others.map(({t, sc}) => { const pl = AU.plans(ta, t), best = pl.list[0]; const col = sc.s >= 75 ? 'ok' : sc.s >= 50 ? 'mid' : 'no';
-      return `<div class="rk"><div class="sc" style="color:var(--${col})">${sc.s}</div><div><b>${esc(t.name)}</b><div class="meta">${A(t).bpm} BPM (${sc.t.d ? (A(t).bpm > a.bpm ? '+' : '−') + sc.t.d + ' %' : 'identique'}) · ${esc(A(t).cam)} : ${esc(sc.k.txt)} · énergie ${sc.de >= 0 ? '+' : ''}${sc.de}</div>
-       <div class="meta" style="color:var(--ink)">Conseil : <b class="y">${esc(D.TECH[best.id].n)}</b>, lance-le quand le morceau de départ est à <b>${fmt(AU.barT(a, best.S + (best.bAt||0)))}</b>.</div></div>
-       <div><a class="btn sm" href="#mixer" data-mx="${esc(t.id)}">Toutes les transitions</a></div></div>`; }).join('');
-    showIdeas(false);
+  app.innerHTML = `<section class="view"><div class="vhead"><div><h1>Trouve la suite</h1><p>Mets un son : l'outil te propose des morceaux qui vont bien avec, dans ta bibliothèque et à découvrir, et détaille toutes les transitions possibles.</p></div></div>
+   <div class="card"><div class="row" id="inTabs"><button class="on" data-in="file">Déposer un son</button><button data-in="lib">Dans ma bibliothèque</button><button data-in="type">Le taper (Spotify…)</button></div>
+    <div id="inBox" style="margin-top:12px"></div></div>
+   <div id="sOut"></div></section>`;
+  let mode = Object.keys(lib()).length && S.sel.a && lib()[S.sel.a] ? 'lib' : 'file';
+  const tabs = () => { $$('#inTabs button').forEach(b => b.classList.toggle('on', b.dataset.in === mode));
+    if (mode === 'file') $('#inBox').innerHTML = `<label class="drop" id="sDrop" for="sFile"><input type="file" id="sFile" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.ogg"><b>Glisse ton morceau ici</b> ou clique pour le choisir<br><span class="cap">Il est analysé dans ton navigateur et ajouté à ta bibliothèque.</span></label><div class="queue" id="sQ"></div>`;
+    else if (mode === 'lib') $('#inBox').innerHTML = Object.keys(lib()).length ? `<label class="f">Morceau<select id="sSel">${trackOptions(S.sel.a)}</select></label>` : '<p class="mute">Ta bibliothèque est vide : dépose un son ou tape-le.</p>';
+    else $('#inBox').innerHTML = `<div class="grid2" style="gap:10px"><label class="f" style="grid-column:1/-1">Titre (artiste – morceau)<input id="tName" placeholder="Ex. FISHER – Losing It"></label><label class="f">BPM (affiché par rekordbox)<input id="tBpm" type="number" inputmode="decimal" min="60" max="200" step="0.1"></label><label class="f">Clé (8A, Am, F#m…)<input id="tKey"></label></div><div class="row" style="margin-top:10px"><button class="pri" id="tGo">Trouver la suite</button><span class="small mute" id="tMsg"></span></div>`;
+    bindIn(); };
+  const bindIn = () => {
+    const f = $('#sFile'); if (f){ const go = async file => { const row = document.createElement('div'); row.className = 'qi'; row.innerHTML = '<span></span><span class="pbar"><i></i></span>'; row.firstChild.textContent = file.name; $('#sQ').innerHTML = ''; $('#sQ').appendChild(row);
+        try { const t = await AU.addFile(file, v => row.querySelector('i').style.width = Math.round(v*100) + '%'); S.sel.a = t.id; save(); row.remove(); mode = 'lib'; tabs(); draw(); } catch(e){ row.lastChild.outerHTML = '<span class="chip no">Fichier illisible</span>'; } };
+      f.onchange = () => f.files[0] && go(f.files[0]); const dz = $('#sDrop');
+      ['dragover','dragenter'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add('over'); })); ['dragleave','drop'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove('over'); }));
+      dz.addEventListener('drop', e => { const x = Array.from(e.dataTransfer.files)[0]; if (x) go(x); }); }
+    const sl = $('#sSel'); if (sl) sl.onchange = () => { S.sel.a = sl.value; save(); draw(); };
+    const tg = $('#tGo'); if (tg) tg.onclick = () => { const name = $('#tName').value.trim(), bpm = parseFloat(($('#tBpm').value||'').replace(',', '.')), cam = toCam($('#tKey').value);
+      if (!name) return $('#tMsg').textContent = 'Indique un titre.'; if (!(bpm >= 60 && bpm <= 200)) return $('#tMsg').textContent = 'BPM entre 60 et 200.';
+      const t = AU.addManual({name, bpm, cam, src:'streaming'}); S.sel.a = t.id; save(); mode = 'lib'; tabs(); draw(); };
   };
-  const showIdeas = async ai => {
-    const a = A(lib()[S.sel.a]), st = $('#style').value;
-    if (!ai){ const near = D.CATALOGUE.filter(c => (st === 'Tous styles' || c.s.toLowerCase().includes(st.toLowerCase().replace('house commerciale','house commerciale')) || (st === 'House' && /house|touch/i.test(c.s))) && Math.abs(c.b/a.bpm - 1) <= 0.06);
-      $('#ideas').innerHTML = near.length ? near.map(c => `<div class="idea"><b>${esc(c.a)} – ${esc(c.t)}</b> <span class="mute">· ${esc(c.s)} · ≈ ${c.b} BPM</span></div>`).join('') : '<p class="mute small">Rien dans le catalogue intégré pour ce tempo et ce style.' + ($('#askAI').hidden ? '' : ' Demande des idées à Claude.') + '</p>'; return; }
-    const sample = await cap('sample'); if (!sample){ toast('Indisponible ici'); return; }
+  $('#inTabs').onclick = e => { const b = e.target.closest('button'); if (b){ mode = b.dataset.in; tabs(); } };
+  let catTracks = [];
+  const draw = () => {
+    const ta = lib()[S.sel.a]; if (!ta){ $('#sOut').innerHTML = ''; return; } const a = A(ta);
+    const others = tracks().filter(t => t.id !== ta.id).map(t => ({t, sc: AU.score(ta, t)})).sort((x,y) => y.sc.s - x.sc.s);
+    const top = others.slice(0, 6);
+    const known = new Set(Object.values(lib()).map(t => t.name.toLowerCase()));
+    catTracks = D.CATALOGUE.map(c => ({c, t: AU.makeManual({name: c.a + ' – ' + c.t, bpm: c.b, cam: '', src:'catalogue'}, false)}))
+      .filter(x => !known.has(x.t.name.toLowerCase())).map(x => ({...x, sc: AU.score(ta, x.t)})).filter(x => x.sc.t.ok || x.sc.t.half).sort((p, q) => q.sc.s - p.sc.s || Math.abs(p.c.b - a.bpm) - Math.abs(q.c.b - a.bpm)).slice(0, 8);
+    const sug = (t, sc, key, src) => { const pl = AU.plans(ta, t), best = pl.list[0], col = sc.s >= 75 ? 'ok' : sc.s >= 50 ? 'mid' : 'no';
+      return `<div class="mcard" style="border-left:4px solid var(--${col})"><div class="mhead"><div style="display:flex;gap:12px;align-items:center"><div class="sc" style="font:800 26px Archivo,sans-serif;color:var(--${col});min-width:44px;text-align:center">${sc.s}</div>
+        <div><b>${esc(t.name)}</b><div class="small mute">${A(t).bpm} BPM (${sc.t.d ? (A(t).bpm > a.bpm ? '+' : '−') + sc.t.d + ' %' : 'même tempo'})${A(t).cam ? ' · ' + esc(A(t).cam) + ' : ' + esc(sc.k.txt) : ' · clé à vérifier dans rekordbox'}${src === 'cat' ? ' · BPM approximatif' : ''}</div></div></div>
+        <div class="row">${src === 'cat' ? `<button class="sm" data-addcat="${esc(key)}">Ajouter à ma bibliothèque</button>` : `<a class="btn sm" href="#mixer" data-mx="${esc(t.id)}">Ouvrir dans Mixer 2 sons</a>`}</div></div>
+        <p style="margin:10px 0 0">Meilleure transition : <b class="y">${esc(D.TECH[best.id].n)}</b> (${esc(best.r.toLowerCase())}). Lance-le quand ton morceau est à <b>${fmt(AU.barT(a, best.S + (best.bAt||0)))}</b>, mesure ${best.S + (best.bAt||0) + 1}.</p>
+        <details style="margin-top:8px"><summary style="cursor:pointer;font-weight:600">Voir les ${pl.list.length} transitions possibles, étape par étape</summary><div data-plans="${esc(key)}"></div></details></div>`; };
+    $('#sOut').innerHTML = `<div class="card" style="margin-top:16px;border-top:4px solid var(--a)"><div class="row" style="justify-content:space-between"><div><div class="mute small">Ton morceau</div><h2>${esc(ta.name)}</h2></div>
+       <div class="row" style="gap:22px"><span><span class="mute small">BPM</span><br><b style="font-size:22px">${a.bpm}</b></span><span><span class="mute small">Clé</span><br><b style="font-size:22px">${esc(a.cam || '?')}</b></span><span><span class="mute small">Énergie</span><br><span class="ebar"><i style="width:${a.energy*100}%"></i></span></span><span><span class="mute small">Outro</span><br><b>${fmt(AU.barT(a, a.outro))}</b></span></div></div>
+       ${ta.manual ? '<p class="cap">Morceau sans fichier : les minutes viennent d\'un plan type. Fie-toi aux mesures et à tes hot cues.</p>' : ''}</div>
+     <h2 style="margin:22px 0 4px">Dans ta bibliothèque</h2><p class="mute small">Classés du plus compatible au moins compatible (tempo, clé, énergie).</p>
+     <div class="mlist">${top.length ? top.map(({t, sc}) => sug(t, sc, 'L' + t.id, 'lib')).join('') : '<div class="empty">Ajoute d\'autres morceaux dans ta bibliothèque pour avoir des propositions ici.</div>'}</div>
+     ${others.length > 6 ? `<p class="cap">${others.length - 6} autres morceaux moins compatibles non affichés.</p>` : ''}
+     <h2 style="margin:26px 0 4px">À découvrir</h2><p class="mute small">Des titres connus au tempo proche, à aller chercher (Spotify dans rekordbox, ou achat). BPM approximatifs, clés à vérifier.</p>
+     <div class="mlist">${catTracks.length ? catTracks.map(x => sug(x.t, x.sc, 'C' + x.t.id, 'cat')).join('') : '<div class="empty">Rien dans le catalogue intégré autour de ce tempo.</div>'}</div>
+     <div class="row" style="margin-top:14px"><select id="style" aria-label="Style"><option>House</option><option>Afro house</option><option>Tech house</option><option>French touch</option><option>House commerciale</option><option>Rap FR</option><option>Tous styles</option></select><button class="pri" id="askAI" hidden>Plus d'idées avec Claude</button></div>
+     <div class="mlist" id="ideas"></div>`;
+    cap('sample').then(sm => { const b = $('#askAI'); if (sm && b){ b.hidden = false; b.onclick = askAI; } });
+  };
+  let aiTracks = [];
+  const askAI = async () => {
+    const ta = lib()[S.sel.a], a = A(ta), st = $('#style').value, sample = await cap('sample'); if (!sample) return;
     $('#ideas').innerHTML = '<p class="mute">Claude cherche des idées…</p>'; $('#askAI').disabled = true;
     try {
-      const r = await sample.json(`Tu aides un DJ débutant qui mixe sur un Pioneer DDJ-FLX4. Son morceau de départ : "${a.cam ? '' : ''}${lib()[S.sel.a].name}", environ ${a.bpm} BPM, clé Camelot ${a.cam}. Style voulu pour la suite : ${st}.
-Propose 8 morceaux RÉELS et connus (pas d'invention) qui s'enchaîneraient bien après lui : tempo à ±5 % si possible, clé compatible si tu la connais. Pour chaque titre, réponds en JSON : {"ideas":[{"artist":"","title":"","bpm":0,"camelot":"" ,"why":"une phrase courte en français","sure":true}]}. Mets "camelot" à "" et "sure" à false quand tu n'es pas certain du BPM ou de la clé. Réponds uniquement avec le JSON.`, {modelTier:'default'});
-      const list = (r && r.ideas) || [];
-      $('#ideas').innerHTML = list.length ? list.map(i => `<div class="idea"><b>${esc(i.artist)} – ${esc(i.title)}</b> <span class="mute">· ≈ ${esc(i.bpm)} BPM${i.camelot ? ' · ' + esc(i.camelot) : ''}${i.sure ? '' : ' · à vérifier'}</span><br><span class="small">${esc(i.why)}</span></div>`).join('') + '<p class="cap">Suggestions de Claude : vérifie toujours le BPM et la clé dans rekordbox avant de jouer.</p>' : '<p class="mute">Pas de résultat.</p>';
+      const r = await sample.json(`Tu aides un DJ débutant (Pioneer DDJ-FLX4). Morceau de départ : "${ta.name}", environ ${a.bpm} BPM${a.cam ? ', clé Camelot ' + a.cam : ''}. Style voulu : ${st}.
+Propose 6 morceaux RÉELS et connus (aucune invention) qui s'enchaîneraient bien après : tempo à ±5 % si possible, clé compatible si tu la connais.
+Réponds uniquement en JSON : {"ideas":[{"artist":"","title":"","bpm":0,"camelot":"","why":"une phrase courte en français","sure":true}]}. "camelot" vide et "sure": false si tu n'es pas certain.`, {modelTier:'default'});
+      const ideas = ((r && r.ideas) || []).filter(i => i.artist && i.title && +i.bpm >= 60 && +i.bpm <= 200);
+      aiTracks = ideas.map(i => ({i, t: AU.makeManual({name: i.artist + ' – ' + i.title, bpm: +i.bpm, cam: toCam(i.camelot), src:'claude'}, false)}));
+      $('#ideas').innerHTML = aiTracks.length ? aiTracks.map(({i, t}) => { const sc = AU.score(ta, t), pl = AU.plans(ta, t), best = pl.list[0];
+        return `<div class="mcard"><div class="mhead"><div><b>${esc(t.name)}</b><div class="small mute">≈ ${esc(i.bpm)} BPM${t.a.key.camelot ? ' · ' + esc(t.a.key.camelot) : ''}${i.sure ? '' : ' · à vérifier'} · compatibilité ${sc.s}</div></div><button class="sm" data-addai="${esc(t.id)}">Ajouter à ma bibliothèque</button></div>
+        <p class="small" style="margin:6px 0 0">${esc(i.why)}</p><p style="margin:8px 0 0">Meilleure transition : <b class="y">${esc(D.TECH[best.id].n)}</b>, à lancer vers <b>${fmt(AU.barT(a, best.S + (best.bAt||0)))}</b>.</p>
+        <details style="margin-top:8px"><summary style="cursor:pointer;font-weight:600">Toutes les transitions</summary><div data-plans="A${esc(t.id)}"></div></details></div>`; }).join('') + '<p class="cap">Suggestions de Claude : vérifie toujours BPM et clé dans rekordbox.</p>' : '<p class="mute">Pas de résultat.</p>';
     } catch(e){ $('#ideas').innerHTML = '<p class="mute">Impossible d\'obtenir des idées pour le moment.</p>'; }
     $('#askAI').disabled = false;
   };
-  $('#cA').onchange = e => { S.sel.a = e.target.value; save(); draw(); };
-  $('#style').onchange = () => showIdeas(false);
-  $('#rank').addEventListener('click', e => { const m = e.target.closest('[data-mx]'); if (m){ S.sel.b = m.dataset.mx; save(); } });
-  cap('sample').then(s => { if (s && $('#askAI')){ $('#askAI').hidden = false; $('#askAI').onclick = () => showIdeas(true); } });
-  draw();
+  const findT = key => { const k = key[0], id = key.slice(1); if (k === 'L') return lib()[id]; if (k === 'C') return (catTracks.find(x => x.t.id === id) || {}).t; return (aiTracks.find(x => x.t.id === id) || {}).t; };
+  app.addEventListener('toggle', e => { const d = e.target; if (d.tagName !== 'DETAILS' || !d.open) return; const box = d.querySelector('[data-plans]'); if (!box || box.dataset.done) return;
+    const ta = lib()[S.sel.a], tb = findT(box.dataset.plans); if (!ta || !tb) return; const pl = AU.plans(ta, tb); box.innerHTML = plansHTML(ta, tb, pl); box.dataset.done = 1;
+    box.onclick = ev => { const b = ev.target.closest('[data-sp]'); if (!b) return; try { AU.preview(ta, tb, pl.list[+b.dataset.sp]); S.stats.previews++; if (S.stats.previews >= 5) badge('preview'); save(); toast('Aperçu en cours : 4 mesures de ton morceau, puis la transition'); } catch(err){ toast('Recharge les fichiers pour écouter'); } }; }, true);
+  app.addEventListener('click', e => {
+    const m = e.target.closest('[data-mx]'); if (m){ S.sel.b = m.dataset.mx; save(); return; }
+    const c = e.target.closest('[data-addcat],[data-addai]'); if (c){ const t = c.dataset.addcat ? findT(c.dataset.addcat) : findT('A' + c.dataset.addai); if (!t) return;
+      AU.addManual({name: t.name, bpm: t.a.bpm, cam: t.a.key.camelot, src: 'suggestion'}); c.outerHTML = '<span class="chip ok">Ajouté</span>'; toast(t.name + ' ajouté à ta bibliothèque'); } });
+  tabs(); draw();
 };
 
 /* ================= MIXER 2 SONS ================= */

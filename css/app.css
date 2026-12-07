@@ -5,6 +5,7 @@
    TYPE Archivo expanded 800 for titles, Inter for the rest
    LAYOUT sticky top nav, one tool per page; laptop two columns, phone stacked with sticky actions */
 :root{color-scheme:dark;--bg:#0f1013;--panel:#181a1f;--panel2:#22252c;--panel3:#2b2f38;--line:#2f333c;--ink:#f1f2f4;--mute:#a7adb8;--a:#3cc4ff;--b:#ff8a3d;--hot:#e6ff3a;--ok:#5ee08a;--no:#ff5a6e;--mid:#ffc24a}
+[hidden]{display:none!important}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}

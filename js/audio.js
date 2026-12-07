@@ -58,7 +58,7 @@ async function addFile(file, prog){
   return lib[id];
 }
 /* morceau sans fichier (Spotify, Apple Music…) : plan type estimé */
-function addManual(o){
+function makeManual(o, save=true){
   const bpm = +o.bpm, barSec = 240/bpm, dur = o.dur > 30 ? o.dur : 240, bars = Math.max(32, Math.floor(dur/barSec/8)*8);
   const e = o.energy ?? 0.65, phrases = [];
   for (let b = 0; b < bars; b += 8){
@@ -68,10 +68,12 @@ function addManual(o){
   const brk = Math.round(bars*0.45/8)*8, drop = Math.round(bars*0.55/8)*8;
   const wf = [], wl = []; for (let i = 0; i < 400; i++){ const bar = Math.floor(i/400*bars); const p = phrases[Math.min(phrases.length-1, Math.floor(bar/8))]; wf.push(Math.round(p.e*90)); wl.push(Math.round(p.low*p.e*90)); }
   const id = 'm_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2,6);
-  lib[id] = {id, name: String(o.name).slice(0, 120), manual: true, src: o.src || 'manuel', added: Date.now(), v: 3,
+  const t = {id, name: String(o.name).slice(0, 120), manual: true, src: o.src || 'manuel', added: Date.now(), v: 3,
     a: {bpm, beat: 0, down0: 0, dur, bars, key: {name:'', camelot: o.cam || '', conf: o.cam ? 1 : 0}, energy: e, phrases, introEnd: 16, outro: bars - 16, drop, brk, wf, wl, barE: [], generic: true}};
-  saveLib(); return lib[id];
+  if (!save) return t;
+  lib[id] = t; saveLib(); return t;
 }
+const addManual = o => makeManual(o, true);
 /* valeurs utilisées partout : corrections de l'utilisateur prioritaires */
 function A(t){ if (!t) return null; const a = t.a; const bpm = t.bpmFix || a.bpm; const ratio = a.bpm / bpm;
   return {...a, bpm, cam: t.keyFix || (a.key && a.key.camelot) || '', keyConf: t.keyFix ? 1 : (a.key ? a.key.conf : 0),
@@ -357,6 +359,6 @@ let exGain = null;
 function exBus(){ const c = ac(); if (exGain){ try { exGain.disconnect(); } catch(e){} } exGain = c.createGain(); exGain.connect(master); return exGain; }
 function exStop(){ if (exGain){ exGain.gain.setValueAtTime(0, ac().currentTime); try { exGain.disconnect(); } catch(e){} exGain = null; } }
 
-return {ac, out, lib:()=>lib, buffers, addFile, addManual, A, removeTrack, setFix, keyRel, tempoRel, score, plans, fmt, barT,
+return {ac, out, lib:()=>lib, buffers, addFile, addManual, makeManual, A, removeTrack, setFix, keyRel, tempoRel, score, plans, fmt, barT,
   preview, stopPreview, previewState, Deck, playProject, stopProject, renderProject, recordBuffer, wav, projLen, studioT0:()=>studioT0, synth, exBus, exStop, parseCam};
 })();

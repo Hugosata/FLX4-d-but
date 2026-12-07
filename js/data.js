@@ -155,13 +155,21 @@ const BADGES=[
 
 /* Catalogue d'idées (BPM approximatifs : à vérifier). */
 const CATALOGUE=[
- {s:'French touch',a:'Daft Punk',t:'One More Time',b:123},{s:'French touch',a:'Stardust',t:'Music Sounds Better With You',b:124},
+ {s:'French touch',a:'Daft Punk',t:'One More Time',b:123},{s:'French touch',a:'Daft Punk',t:'Around the World',b:121},
+ {s:'French touch',a:'Daft Punk',t:'Harder, Better, Faster, Stronger',b:123},{s:'French touch',a:'Stardust',t:'Music Sounds Better With You',b:124},
  {s:'French touch',a:'Modjo',t:'Lady (Hear Me Tonight)',b:126},{s:'House commerciale',a:'Bob Sinclar',t:'World, Hold On',b:127},
  {s:'House commerciale',a:'Bob Sinclar',t:'Love Generation',b:128},{s:'House commerciale',a:'Martin Solveig & Dragonette',t:'Hello',b:128},
- {s:'Afro house',a:'Adam Port, Stryv, Keinemusik',t:'Move',b:120},{s:'Tech house',a:'FISHER',t:'Losing It',b:125},
- {s:'Tech house',a:'CamelPhat & Elderbrook',t:'Cola',b:123},{s:'EDM',a:'Avicii',t:'Levels',b:126},
- {s:'EDM',a:'Calvin Harris',t:'Feel So Close',b:128},{s:'Rap FR',a:'Gims',t:'Bella',b:103},
- {s:'Rap US',a:'50 Cent',t:'In Da Club',b:90},{s:'Rap US',a:'Dr. Dre ft. Snoop Dogg',t:'Still D.R.E.',b:93}
+ {s:'House commerciale',a:'Kungs vs Cookin\' on 3 Burners',t:'This Girl',b:122},{s:'House commerciale',a:'Robin Schulz',t:'Sugar',b:123},
+ {s:'House commerciale',a:'Robin Schulz',t:'Prayer in C (remix)',b:123},{s:'House commerciale',a:'Duke Dumont',t:'Ocean Drive',b:114},
+ {s:'House',a:'Duke Dumont ft. A*M*E',t:'Need U (100%)',b:124},{s:'House',a:'Disclosure ft. Sam Smith',t:'Latch',b:122},
+ {s:'House',a:'Robin S',t:'Show Me Love',b:120},{s:'House',a:'Eric Prydz',t:'Call On Me',b:126},
+ {s:'House',a:'Fedde Le Grand',t:'Put Your Hands Up for Detroit',b:128},{s:'House',a:'Benny Benassi',t:'Satisfaction',b:130},
+ {s:'Afro house',a:'Adam Port, Stryv, Keinemusik',t:'Move',b:120},
+ {s:'Tech house',a:'FISHER',t:'Losing It',b:125},{s:'Tech house',a:'CamelPhat & Elderbrook',t:'Cola',b:123},
+ {s:'EDM',a:'Avicii',t:'Levels',b:126},{s:'EDM',a:'Avicii',t:'Wake Me Up',b:124},{s:'EDM',a:'David Guetta ft. Sia',t:'Titanium',b:126},
+ {s:'EDM',a:'Calvin Harris',t:'Feel So Close',b:128},{s:'EDM',a:'Calvin Harris',t:'Summer',b:128},{s:'EDM',a:'Swedish House Mafia',t:'Don\'t You Worry Child',b:129},
+ {s:'Rap FR',a:'Gims',t:'Bella',b:103},
+ {s:'Rap US',a:'50 Cent',t:'In Da Club',b:90},{s:'Rap US',a:'Snoop Dogg ft. Pharrell',t:'Drop It Like It\'s Hot',b:92},{s:'Rap US',a:'Dr. Dre ft. Snoop Dogg',t:'Still D.R.E.',b:93}
 ];
 
 /* Techniques de transition, du plus simple au plus avancé. */
