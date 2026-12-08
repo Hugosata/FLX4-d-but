@@ -76,8 +76,9 @@ function makeManual(o, save=true){
 const addManual = o => makeManual(o, true);
 /* valeurs utilisées partout : corrections de l'utilisateur prioritaires */
 function A(t){ if (!t) return null; const a = t.a; const bpm = t.bpmFix || a.bpm; const ratio = a.bpm / bpm;
+  const shift = (t.gridBeats || 0)*60/bpm + (t.gridMs || 0)/1000;
   return {...a, bpm, cam: t.keyFix || (a.key && a.key.camelot) || '', keyConf: t.keyFix ? 1 : (a.key ? a.key.conf : 0),
-    down0: a.down0, barSec: 240/bpm, scale: ratio}; }
+    down0: a.down0 + shift, beat: a.beat + shift, barSec: 240/bpm, scale: ratio}; }
 function removeTrack(id){ delete lib[id]; buffers.delete(id); saveLib(); }
 function setFix(id, k, v){ if (!lib[id]) return; if (v === '' || v == null) delete lib[id][k]; else lib[id][k] = v; saveLib(); }
 
@@ -287,38 +288,97 @@ class Deck {
   echo(on){ const ch = this.ensure(), a = this.a; if (a) ch.dly.delayTime.value = 60/this.bpm*0.75; ch.send.gain.setTargetAtTime(on ? 1 : 0, ac().currentTime, 0.01); }
 }
 
+/* ---------- étirement temporel sans changer la hauteur (WSOLA) ---------- */
+function wsola(chs, speed){
+  const N = 2048, Hs = 1024, Ha = Hs*speed, tol = 512, inLen = chs[0].length, outLen = Math.max(N, Math.floor(inLen/speed));
+  const nch = chs.length, out = chs.map(() => new Float32Array(outLen + N)), norm = new Float32Array(outLen + N);
+  const mono = new Float32Array(inLen); for (let c = 0; c < nch; c++){ const x = chs[c]; for (let i = 0; i < inLen; i++) mono[i] += x[i]/nch; }
+  const win = new Float32Array(N); for (let i = 0; i < N; i++) win[i] = 0.5 - 0.5*Math.cos(2*Math.PI*i/N);
+  let prev = 0;
+  for (let k = 0; k*Hs < outLen; k++){
+    const nominal = Math.round(k*Ha); let pos = nominal;
+    if (k > 0){ const ref = prev + Hs; let best = -Infinity;
+      for (let d = -tol; d <= tol; d += 4){ const p = nominal + d; if (p < 0 || p + N > inLen || ref + N > inLen) continue; let c = 0; for (let i = 0; i < N; i += 8) c += mono[ref + i]*mono[p + i]; if (c > best){ best = c; pos = p; } } }
+    if (pos + N > inLen) pos = Math.max(0, inLen - N);
+    const o = k*Hs; for (let c = 0; c < nch; c++){ const x = chs[c], y = out[c]; for (let i = 0; i < N; i++) y[o + i] += x[pos + i]*win[i]; }
+    for (let i = 0; i < N; i++) norm[o + i] += win[i];
+    prev = pos;
+  }
+  for (let c = 0; c < nch; c++){ const y = out[c]; for (let i = 0; i < outLen; i++) if (norm[i] > 1e-3) y[i] /= norm[i]; }
+  return out.map(y => y.subarray(0, outLen));
+}
+const PAD = 0.08, stretchCache = new Map();
+/* Découpe un passage (en mesures) et le met au tempo du projet, hauteur conservée. */
+function clipBuffer(id, srcBar, lenBars, projBpm){
+  const t = lib[id], buf = buffers.get(id); if (!t || !buf) return null;
+  const a = A(t), key = id + '|' + srcBar + '|' + lenBars + '|' + projBpm + '|' + a.down0.toFixed(4) + '|' + a.bpm;
+  if (stretchCache.has(key)) return stretchCache.get(key);
+  const sr = buf.sampleRate, start = barT(a, srcBar) - PAD, dur = lenBars*a.barSec + 2*PAD;
+  const i0 = Math.round(start*sr), n = Math.round(dur*sr), chs = [];
+  for (let c = 0; c < buf.numberOfChannels; c++){ const src = buf.getChannelData(c), seg = new Float32Array(n); for (let i = 0; i < n; i++){ const j = i0 + i; seg[i] = j >= 0 && j < src.length ? src[j] : 0; } chs.push(seg); }
+  const speed = projBpm / a.bpm;
+  const res = Math.abs(speed - 1) < 0.002 ? chs : wsola(chs, speed);
+  const ob = new AudioBuffer({length: res[0].length, numberOfChannels: res.length, sampleRate: sr});
+  res.forEach((d, c) => ob.copyToChannel(d, c));
+  const r = {buf: ob, pad: PAD/speed}; stretchCache.set(key, r); if (stretchCache.size > 120) stretchCache.delete(stretchCache.keys().next().value);
+  return r;
+}
+async function prepareProject(proj, onProg){
+  const list = proj.clips.filter(c => buffers.has(c.track)); let i = 0;
+  for (const cl of list){ clipBuffer(cl.track, cl.src, cl.len, proj.bpm); i++; onProg && onProg(i/list.length); await new Promise(r => setTimeout(r, 0)); }
+}
 /* ---------- studio ---------- */
-function schedule(c, dest, proj, t0, getBuf){
+function schedule(c, dest, proj, t0){
   const barP = 240/proj.bpm, srcs = [];
-  const lanes = [0,1,2,3].map(i => { const g = c.createGain(); g.gain.value = proj.lanes ? (proj.lanes[i] ?? 1) : 1; g.connect(dest); return g; });
+  const lanes = [0,1,2,3].map(i => { const g = c.createGain(); g.gain.value = proj.lanes ? (proj.lanes[i] ?? 0.85) : 0.85; g.connect(dest); return g; });
   proj.clips.forEach(cl => {
-    const t = lib[cl.track], buf = getBuf(cl.track); if (!t || !buf) return; const a = A(t);
-    const rate = proj.bpm / a.bpm;
-    for (let r = 0; r < (cl.reps || 1); r++){
-      const s = c.createBufferSource(); s.buffer = buf; s.playbackRate.value = rate;
+    const cb = clipBuffer(cl.track, cl.src, cl.len, proj.bpm); if (!cb) return;
+    const reps = cl.reps || 1;
+    for (let r = 0; r < reps; r++){
+      const s = c.createBufferSource(); s.buffer = cb.buf;
       const g = c.createGain(); let node = s;
-      if (cl.mode === 'nobass' || cl.mode === 'bassonly'){ const f = c.createBiquadFilter(); f.type = cl.mode === 'nobass' ? 'highpass' : 'lowpass'; f.frequency.value = cl.mode === 'nobass' ? 200 : 180; f.Q.value = 0.7; s.connect(f); node = f; }
-      node.connect(g); g.connect(lanes[cl.lane] || lanes[0]);
       const st = t0 + (cl.at + r*cl.len)*barP, len = cl.len*barP, v = cl.vol ?? 1;
-      g.gain.setValueAtTime(0, st); g.gain.linearRampToValueAtTime(v, st + 0.008); g.gain.setValueAtTime(v, st + len - 0.012); g.gain.linearRampToValueAtTime(0, st + len);
-      s.start(st, Math.max(0, barT(a, cl.src)), cl.len*a.barSec + 0.02); srcs.push(s);
+      if (cl.mode === 'nobass' || cl.mode === 'bassonly'){ const f = c.createBiquadFilter(); f.type = cl.mode === 'nobass' ? 'lowshelf' : 'lowpass'; f.frequency.value = cl.mode === 'nobass' ? 220 : 180; if (cl.mode === 'nobass') f.gain.value = -40; f.Q.value = 0.7; s.connect(f); node = f; }
+      node.connect(g); g.connect(lanes[cl.lane] || lanes[0]);
+      const fin = r === 0 ? (cl.fin || 0)*barP : 0, fout = r === reps - 1 ? (cl.fout || 0)*barP : 0, x = 0.006;
+      g.gain.setValueAtTime(0, st);
+      if (fin > 0) g.gain.linearRampToValueAtTime(v, st + fin); else g.gain.linearRampToValueAtTime(v, st + x);
+      if (fout > 0){ g.gain.setValueAtTime(v, st + len - fout); g.gain.linearRampToValueAtTime(0, st + len); }
+      else { g.gain.setValueAtTime(v, st + len - x); g.gain.linearRampToValueAtTime(0, st + len + x); }
+      s.start(st, Math.max(0, cb.pad), len + x*2); srcs.push(s);
     }
   });
   return srcs;
 }
 const projLen = proj => proj.clips.reduce((m, c) => Math.max(m, c.at + c.len*(c.reps||1)), 0);
-let studioSrcs = [], studioT0 = 0;
-function playProject(proj, fromBar=0){ stopProject(); const c = ac();
-  const p2 = {...proj, clips: proj.clips.map(cl => ({...cl})).flatMap(cl => { const out = []; for (let r = 0; r < (cl.reps||1); r++){ const at = cl.at + r*cl.len; if (at + cl.len <= fromBar) continue; out.push({...cl, reps:1, at, src: cl.src + Math.max(0, fromBar - at), len: cl.len - Math.max(0, fromBar - at), at2:0}); } return out; }).map(cl => ({...cl, at: Math.max(cl.at, fromBar) - fromBar}))};
-  studioT0 = c.currentTime + 0.1; studioSrcs = schedule(c, master, p2, studioT0, id => buffers.get(id)); return studioT0; }
-function stopProject(){ studioSrcs.forEach(s => { try { s.stop(); } catch(e){} }); studioSrcs = []; }
+let studioSrcs = [], studioT0 = 0, studioBus = null;
+function bus(c){ const comp = c.createDynamicsCompressor(); comp.threshold.value = -10; comp.knee.value = 6; comp.ratio.value = 8; comp.attack.value = 0.003; comp.release.value = 0.15; const g = c.createGain(); g.gain.value = 0.9; comp.connect(g); return {in: comp, out: g}; }
+function playProject(proj){ stopProject(); const c = ac(); studioBus = bus(c); studioBus.out.connect(master);
+  studioT0 = c.currentTime + 0.12; studioSrcs = schedule(c, studioBus.in, proj, studioT0); return studioT0; }
+function stopProject(){ studioSrcs.forEach(s => { try { s.stop(); } catch(e){} }); studioSrcs = []; if (studioBus){ try { studioBus.out.disconnect(); } catch(e){} studioBus = null; } }
 async function renderProject(proj){
-  const bars = projLen(proj), sr = 44100, dur = bars*240/proj.bpm + 0.5;
+  const bars = projLen(proj), sr = buffers.size ? [...buffers.values()][0].sampleRate : 44100, dur = bars*240/proj.bpm + 0.6;
   const oc = new OfflineAudioContext(2, Math.ceil(dur*sr), sr);
-  const comp = oc.createDynamicsCompressor(); comp.threshold.value = -6; comp.ratio.value = 4; comp.connect(oc.destination);
-  schedule(oc, comp, proj, 0.05, id => buffers.get(id));
+  const b = bus(oc); b.out.connect(oc.destination);
+  schedule(oc, b.in, proj, 0.05);
   return oc.startRendering();
 }
+/* ---------- vérification de la grille : le morceau + un clic sur chaque temps ---------- */
+let gridSrcs = [];
+function gridCheck(t, fromBar, bars = 8){
+  gridStop(); const c = ac(), buf = buffers.get(t.id); if (!buf) return null; const a = A(t);
+  const g = c.createGain(); g.gain.value = 0.8; g.connect(master);
+  const s = c.createBufferSource(); s.buffer = buf; s.connect(g);
+  const off = Math.max(0, barT(a, fromBar)), t0 = c.currentTime + 0.1; s.start(t0, off, bars*a.barSec + 0.1); gridSrcs.push(s);
+  const bs = 60/a.bpm;
+  for (let k = 0; k < bars*4; k++){
+    const tt = t0 + k*bs, o = c.createOscillator(), v = c.createGain(); o.frequency.value = k % 4 === 0 ? 1760 : 1100;
+    v.gain.setValueAtTime(0, tt); v.gain.linearRampToValueAtTime(k % 4 === 0 ? 0.5 : 0.28, tt + 0.002); v.gain.exponentialRampToValueAtTime(0.001, tt + 0.05);
+    o.connect(v); v.connect(master); o.start(tt); o.stop(tt + 0.06); gridSrcs.push(o);
+  }
+  return {t0, bs, bars};
+}
+function gridStop(){ gridSrcs.forEach(x => { try { x.stop(); } catch(e){} }); gridSrcs = []; }
 function wav(buf){
   const nch = buf.numberOfChannels, len = buf.length, sr = buf.sampleRate, bytes = 44 + len*nch*2;
   const ab = new ArrayBuffer(bytes), v = new DataView(ab); let o = 0;
@@ -360,5 +420,5 @@ function exBus(){ const c = ac(); if (exGain){ try { exGain.disconnect(); } catc
 function exStop(){ if (exGain){ exGain.gain.setValueAtTime(0, ac().currentTime); try { exGain.disconnect(); } catch(e){} exGain = null; } }
 
 return {ac, out, lib:()=>lib, buffers, addFile, addManual, makeManual, A, removeTrack, setFix, keyRel, tempoRel, score, plans, fmt, barT,
-  preview, stopPreview, previewState, Deck, playProject, stopProject, renderProject, recordBuffer, wav, projLen, studioT0:()=>studioT0, synth, exBus, exStop, parseCam};
+  preview, stopPreview, previewState, Deck, playProject, stopProject, renderProject, prepareProject, recordBuffer, wav, gridCheck, gridStop, projLen, studioT0:()=>studioT0, synth, exBus, exStop, parseCam};
 })();

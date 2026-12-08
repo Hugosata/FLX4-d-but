@@ -337,7 +337,13 @@ VIEWS.bibliotheque = () => {
         <div class="row" style="margin-top:10px">
          ${t.manual ? '<span class="chip">Plan type (pas de fichier)</span> ' : ''}<span class="mute small">Fin d'intro ${fmt(AU.barT(a,a.introEnd))} · Drop ${fmt(AU.barT(a,a.drop))}${a.brk>=0?' · Break '+fmt(AU.barT(a,a.brk)):''} · Outro ${fmt(AU.barT(a,a.outro))} · ${a.bars} mesures</span></div>
         <div class="row" style="margin-top:10px"><span class="mute small">BPM faux ?</span><button class="sm" data-bpm="0.5">÷ 2</button><button class="sm" data-bpm="2">× 2</button><input type="number" step="0.1" min="50" max="220" value="${a.bpm}" data-bpmin style="width:100px" aria-label="BPM">${t.manual ? '' : '<button class="sm" data-bpmreset>Valeur analysée</button>'}
-         <a class="btn sm" href="#compatibles" data-go="${esc(t.id)}">Sons compatibles</a><button class="sm" data-del>Retirer</button></div></td></tr>` : ''}`; }).join('')}
+         <a class="btn sm" href="#compatibles" data-go="${esc(t.id)}">Trouve la suite</a><button class="sm" data-del>Retirer</button></div>
+        ${t.manual ? '' : `<div class="card" style="background:var(--panel2);margin-top:10px;padding:12px"><b>Vérifier la grille</b> <span class="mute small">· écoute le morceau avec un clic sur chaque temps (clic aigu = le 1 de la mesure). Si les clics tombent à côté des « boum » ou si le clic aigu n'est pas sur le 1, corrige ici : tous les outils en tiennent compte.</span>
+         <div class="row" style="margin-top:8px"><button class="sm pri" data-grid="play" ${hasBuf(t.id) ? '' : 'disabled'}>Écouter avec le clic</button><button class="sm" data-grid="stop">Stop</button>
+          <span class="mute small">Le 1 :</span><button class="sm" data-grid="b-1">◀ 1 temps</button><button class="sm" data-grid="b1">1 temps ▶</button>
+          <span class="mute small">Clics :</span><button class="sm" data-grid="m-10">plus tôt (10 ms)</button><button class="sm" data-grid="m10">plus tard (10 ms)</button><button class="sm" data-grid="reset">Remettre</button>
+          <span class="small y">${(t.gridBeats || t.gridMs) ? 'Décalage : ' + (t.gridBeats||0) + ' temps, ' + (t.gridMs||0) + ' ms' : ''}</span></div>
+         ${hasBuf(t.id) ? '' : '<p class="cap">Recharge le fichier pour écouter.</p>'}</div>`}</td></tr>` : ''}`; }).join('')}
      </tbody></table></div>
      <p class="cap">L'analyse est automatique et peut se tromper (surtout la clé). Si rekordbox affiche une autre valeur, corrige-la ici : c'est elle qui sera utilisée partout.</p>`;
     bindReload(list);
@@ -348,9 +354,17 @@ VIEWS.bibliotheque = () => {
     const row = e.target.closest('tr'); const id = open;
     if (e.target.closest('[data-bpm]')){ const t = lib()[id]; AU.setFix(id, 'bpmFix', Math.round(A(t).bpm*(+e.target.closest('[data-bpm]').dataset.bpm)*100)/100); list(); }
     else if (e.target.closest('[data-bpmreset]')){ AU.setFix(id, 'bpmFix', ''); list(); }
+    else if (e.target.closest('[data-grid]')){ const g = e.target.closest('[data-grid]').dataset.grid, t = lib()[id]; if (!t) return;
+      if (g === 'stop'){ AU.gridStop(); return; }
+      if (g === 'play'){ const a = A(t); AU.gridCheck(t, a.drop || a.introEnd || 0, 8); return; }
+      if (g === 'reset'){ AU.setFix(id, 'gridBeats', ''); AU.setFix(id, 'gridMs', ''); }
+      else if (g[0] === 'b'){ AU.setFix(id, 'gridBeats', (((t.gridBeats || 0) + +g.slice(1)) % 4 + 4) % 4 || ''); }
+      else { AU.setFix(id, 'gridMs', ((t.gridMs || 0) + +g.slice(1)) || ''); }
+      list(); const t2 = lib()[id], a2 = A(t2); if (hasBuf(id)) AU.gridCheck(t2, a2.drop || a2.introEnd || 0, 4); }
     else if (e.target.closest('[data-del]')){ AU.removeTrack(id); open = null; list(); }
     else if (e.target.closest('[data-go]')){ S.sel.a = e.target.closest('[data-go]').dataset.go; save(); }
   });
+  cleanup.push(() => AU.gridStop());
   $('#libBox').addEventListener('change', e => { const k = e.target.closest('[data-key]'); if (k){ AU.setFix(k.dataset.key, 'keyFix', k.value); list(); } const b = e.target.closest('[data-bpmin]'); if (b && open){ const v = parseFloat(b.value); if (v > 40 && v < 230){ AU.setFix(open, 'bpmFix', v); list(); } } });
   list();
 };
@@ -607,78 +621,124 @@ VIEWS.platines = () => {
 /* ================= STUDIO ================= */
 VIEWS.studio = () => {
   if (needTracks(1)) return;
-  const P = S.project = S.project && S.project.clips ? S.project : {bpm: Math.round(A(tracks()[0]).bpm), clips: [], lanes: [1,1,1,1], len: 32};
-  let sel = null, playing = false, raf = 0, t0 = 0, from = 0;
+  const files = () => tracks().filter(t => !t.manual);
+  let P = S.project && S.project.clips && S.project.v === 2 ? S.project : null;
+  if (!P){ const f = files()[0]; P = S.project = {v:2, bpm: f ? Math.round(A(f).bpm) : 124, clips: [], lanes: [0.85,0.85,0.85,0.85]}; }
+  let sel = null, raf = 0, t0 = 0;
   const COL = ['#3cc4ff','#ff8a3d','#e6ff3a','#5ee08a'];
-  app.innerHTML = `<section class="view"><div class="vhead"><div><h1>Studio : crée ton morceau</h1><p>Prends des passages de plusieurs morceaux (une intro ici, un drop là), place-les sur la grille : tout est remis au même tempo. Puis écoute et exporte.</p></div>
+  const FADES = [[0,'Directe'],[1,'Fondu 1 mesure'],[4,'Fondu 4 mesures'],[8,'Fondu 8 mesures']];
+  app.innerHTML = `<section class="view"><div class="vhead"><div><h1>Studio : crée ton morceau</h1><p>Assemble des passages de plusieurs morceaux. Tout est calé sur des phrases de 8 mesures et remis au même tempo <b>sans changer la hauteur du son</b>.</p></div>
    <div class="row">${needsReload() ? reloadButton() : ''}</div></div>
-   <div class="grid2"><div class="card"><h3>Ajouter un passage</h3>
+   <div class="card" style="border-color:var(--hot)"><h2>Assistant</h2><p class="mute small" style="margin-top:4px">Le plus simple pour un bon résultat : choisis deux morceaux et un modèle, l'assistant construit l'édit comme le ferait un DJ.</p>
+    <div class="grid3" style="margin-top:10px"><label class="f">Morceau A<select id="wA">${trackOptions(null, t => !t.manual)}</select></label><label class="f">Morceau B<select id="wB">${trackOptions(null, t => !t.manual)}</select></label>
+     <label class="f">Modèle<select id="wT"><option value="trans">Transition A → B (échange des basses)</option><option value="echo">Fin de A en écho puis drop de B</option><option value="ext">Version longue de A (intro DJ rallongée)</option><option value="drops">Drop de A puis drop de B</option></select></label></div>
+    <div id="wInfo" class="small" style="margin-top:8px"></div>
+    <div class="row" style="margin-top:10px"><button class="pri" id="wGo">Créer l'édit</button><span class="mute small">Remplace le projet en cours.</span></div></div>
+   <div class="grid2" style="margin-top:16px"><div class="card"><h3>Ajouter un passage à la main</h3>
     <div class="grid2" style="gap:10px"><label class="f" style="grid-column:1/-1">Morceau<select id="cT">${trackOptions(null, t => !t.manual)}</select></label>
-     <label class="f" style="grid-column:1/-1">Passage<select id="cP"></select></label>
-     <label class="f">Longueur<select id="cL"><option value="1">1 mesure</option><option value="2">2 mesures</option><option value="4">4 mesures</option><option value="8" selected>8 mesures</option><option value="16">16 mesures</option></select></label>
-     <label class="f">Répéter<select id="cR"><option>1</option><option>2</option><option>4</option><option>8</option></select></label>
+     <label class="f" style="grid-column:1/-1">Phrase (8 mesures)<select id="cP"></select></label>
+     <label class="f">Longueur<select id="cL"><option value="4">4 mesures</option><option value="8" selected>8 mesures</option><option value="16">16 mesures</option><option value="32">32 mesures</option></select></label>
+     <label class="f">Répéter<select id="cR"><option>1</option><option>2</option><option>4</option></select></label>
      <label class="f">Son<select id="cM"><option value="full">Complet</option><option value="nobass">Sans les basses</option><option value="bassonly">Que les basses</option></select></label>
      <label class="f">Piste<select id="cLn"><option value="0">Piste 1</option><option value="1">Piste 2</option><option value="2">Piste 3</option><option value="3">Piste 4</option></select></label>
-     <label class="f">Placer à la mesure<input type="number" id="cAt" min="1" value="1"></label></div>
-    <div class="row" style="margin-top:12px"><button class="pri" id="cAdd">Ajouter</button><button id="tpl">Exemple automatique</button></div></div>
+     <label class="f">Entrée<select id="cFi">${FADES.map(([v,n]) => `<option value="${v}">${n}</option>`).join('')}</select></label>
+     <label class="f">Sortie<select id="cFo">${FADES.map(([v,n]) => `<option value="${v}">${n}</option>`).join('')}</select></label>
+     <label class="f" style="grid-column:1/-1">Placer à la mesure<input type="number" id="cAt" min="1" step="1" value="1"></label></div>
+    <div class="row" style="margin-top:12px"><button class="pri" id="cAdd">Ajouter</button></div></div>
    <div class="card"><h3>Projet</h3><div class="row"><label class="f">Tempo du projet (BPM)<input type="number" id="pBpm" min="60" max="200" step="0.5" value="${P.bpm}" style="width:120px"></label><span class="mute small" id="pInfo"></span></div>
     <div class="row" style="margin-top:12px"><button class="pri" id="pPlay">Écouter</button><button id="pStop">Stop</button><button id="pExp">Exporter le morceau</button><button id="pClear">Tout effacer</button></div>
-    <div id="expBox" class="cap"></div>
+    <div id="expBox" class="cap"></div><div id="warn" class="small" style="margin-top:8px"></div>
     <div id="clipEd" style="margin-top:12px"></div></div></div>
    <div class="lanes" style="margin-top:16px" id="lanes"></div>
-   <p class="cap">Astuce : prends le même passage « Sans les basses » sur une piste et « Que les basses » d'un autre morceau sur une autre, pour mélanger le meilleur des deux. Les morceaux changent de tempo en changeant de hauteur, comme sur un vinyle : reste à ±6 % pour un résultat propre.</p></section>`;
-  const fillP = () => { const t = lib()[$('#cT').value]; if (!t) return; const a = A(t); $('#cP').innerHTML = a.phrases.map(p => `<option value="${p.bar}">Mesure ${p.bar + 1} · ${p.lvl} · ${fmt(AU.barT(a, p.bar))}${p.bar === a.drop ? ' (drop)' : p.bar === a.brk ? ' (break)' : p.bar === 0 ? ' (début)' : ''}</option>`).join(''); };
+   <p class="cap">Pour un résultat propre : vérifie d'abord la grille de chaque morceau (Bibliothèque, Détails, « Vérifier la grille »). Une grille décalée d'un temps suffit à rater un édit.</p></section>`;
+  const fillP = () => { const t = lib()[$('#cT').value]; if (!t) { $('#cP').innerHTML = ''; return; } const a = A(t); $('#cP').innerHTML = a.phrases.map(p => `<option value="${p.bar}">Mesure ${p.bar + 1} · ${p.lvl} · ${fmt(AU.barT(a, p.bar))}${p.bar === a.drop ? ' (drop)' : p.bar === a.brk ? ' (break)' : p.bar === 0 ? ' (début)' : p.bar === a.outro ? ' (outro)' : ''}</option>`).join(''); };
   $('#cT').onchange = fillP; fillP();
-  const total = () => Math.max(P.len, AU.projLen(P) + 8);
+  const fl = files(); if (fl.length > 1){ let best = -1; for (const x of fl) for (const y of fl){ if (x === y) continue; const sc = AU.score(x, y).s; if (sc > best){ best = sc; $('#wA').value = x.id; $('#wB').value = y.id; } } }
+  const wInfo = () => { const ta = lib()[$('#wA').value], tb = lib()[$('#wB').value]; if (!ta || !tb){ $('#wInfo').textContent = ''; return; } if (ta === tb && $('#wT').value !== 'ext'){ $('#wInfo').innerHTML = '<span class="chip mid">Choisis deux morceaux différents</span>'; return; }
+    const sc = AU.score(ta, tb), m = $('#wT').value; const need = m === 'trans' || m === 'drops';
+    $('#wInfo').innerHTML = m === 'ext' ? '<span class="mute">Seul le morceau A est utilisé.</span>' : `<span class="chip ${sc.t.ok ? (sc.t.easy ? 'ok' : 'mid') : 'no'}">Tempo ${sc.t.d} %</span> <span class="chip ${sc.k.s >= 0.85 ? 'ok' : sc.k.s >= 0.6 ? 'mid' : 'no'}">${esc(sc.k.txt)}</span> ${need && (sc.t.d > 8 || sc.k.s < 0.6) ? '<span class="mute"> Ces deux morceaux vont mal ensemble pour ce modèle : prends plutôt « Fin de A en écho », ou d\'autres morceaux (onglet Trouve la suite).</span>' : ''}`; };
+  ['#wA','#wB','#wT'].forEach(k => $(k).onchange = wInfo); wInfo();
+  const total = () => Math.max(32, AU.projLen(P) + 8);
+  const warn = () => { const out = []; const ids = [...new Set(P.clips.map(c => c.track))];
+    ids.forEach(id => { const t = lib()[id]; if (!t) return; const d = Math.abs(P.bpm/A(t).bpm - 1)*100; if (d > 10) out.push(`${esc(t.name)} est étiré de ${d.toFixed(0)} % : le son risque de se dégrader.`); });
+    for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++){ const a = lib()[ids[i]], b = lib()[ids[j]]; if (!a || !b) continue; const over = P.clips.some(x => x.track === a.id && P.clips.some(y => y.track === b.id && y.at < x.at + x.len*(x.reps||1) && x.at < y.at + y.len*(y.reps||1) && y.mode !== 'bassonly' && x.mode !== 'bassonly')); if (over && AU.keyRel(A(a).cam, A(b).cam).s < 0.6) out.push(`${esc(a.name)} et ${esc(b.name)} se superposent avec des clés qui frottent.`); }
+    $('#warn').innerHTML = out.map(x => `<div class="chip mid" style="white-space:normal;margin:2px 0">${x}</div>`).join(''); };
   const draw = () => {
-    const bw = Math.max(18, Math.min(34, (($('#lanes').clientWidth || 800) - 100)/Math.min(total(), 40)));
+    const bw = Math.max(16, Math.min(30, (($('#lanes').clientWidth || 800) - 100)/Math.min(total(), 48)));
     const N = total(), name = id => (lib()[id] || {}).name || 'Morceau absent';
     $('#pInfo').textContent = `${AU.projLen(P)} mesures · ${fmt(AU.projLen(P)*240/P.bpm)}`;
-    $('#lanes').innerHTML = `<div style="min-width:${80 + N*bw}px;--bw:${bw}px">
-      <div class="ruler"><span></span><div class="track">${Array.from({length: Math.ceil(N/4)}, (_, k) => `<span style="left:${k*4*bw}px">${k*4+1}</span>`).join('')}</div></div>
-      ${[0,1,2,3].map(l => `<div class="lane" style="margin-top:6px"><span class="lname">Piste ${l+1}<input type="range" min="0" max="1.2" step="0.01" value="${P.lanes[l] ?? 1}" data-lg="${l}" aria-label="Volume piste ${l+1}"></span><div class="track" data-lane="${l}">
-        ${P.clips.map((c, ci) => c.lane !== l ? '' : `<div class="clip ${sel===ci?'sel':''}" data-ci="${ci}" style="left:${c.at*bw}px;width:${c.len*(c.reps||1)*bw - 2}px;background:${COL[l]};${(c.reps||1) > 1 ? `background-image:repeating-linear-gradient(90deg,transparent 0 ${c.len*bw-2}px,rgba(0,0,0,.35) ${c.len*bw-2}px ${c.len*bw}px)` : ''}" title="${esc(name(c.track))}">${esc(name(c.track))}${c.mode !== 'full' ? ' · ' + (c.mode === 'nobass' ? 'sans basses' : 'basses') : ''}</div>`).join('')}
-      </div></div>`).join('')}<div class="head" id="head" style="left:${78}px;display:none"></div></div>`;
+    $('#lanes').innerHTML = `<div style="min-width:${80 + N*bw}px;--bw:${bw}px" id="lanesIn">
+      <div class="ruler"><span></span><div class="track">${Array.from({length: Math.ceil(N/8)}, (_, k) => `<span style="left:${k*8*bw}px">${k*8+1}</span>`).join('')}</div></div>
+      ${[0,1,2,3].map(l => `<div class="lane" style="margin-top:6px"><span class="lname">Piste ${l+1}<input type="range" min="0" max="1.2" step="0.01" value="${P.lanes[l] ?? 0.85}" data-lg="${l}" aria-label="Volume piste ${l+1}"></span><div class="track" data-lane="${l}" style="background:repeating-linear-gradient(90deg,var(--panel2) 0 calc(var(--bw)*8 - 2px),#3a3f4a calc(var(--bw)*8 - 2px) calc(var(--bw)*8))">
+        ${P.clips.map((c, ci) => c.lane !== l ? '' : `<div class="clip ${sel===ci?'sel':''}" data-ci="${ci}" style="left:${c.at*bw}px;width:${c.len*(c.reps||1)*bw - 2}px;background:${COL[l]};${c.fin ? `-webkit-mask-image:linear-gradient(90deg,rgba(0,0,0,.35),#000 ${Math.min(100, c.fin/(c.len*(c.reps||1))*100)}%);` : ''}${c.fout ? `mask-image:linear-gradient(270deg,rgba(0,0,0,.35),#000 ${Math.min(100, c.fout/(c.len*(c.reps||1))*100)}%);` : ''}" title="${esc(name(c.track))}">${esc(name(c.track))}${c.mode !== 'full' ? ' · ' + (c.mode === 'nobass' ? 'sans basses' : 'basses') : ''}</div>`).join('')}
+      </div></div>`).join('')}<div class="head" id="head" style="left:78px;display:none"></div></div>`;
     const c = P.clips[sel];
     $('#clipEd').innerHTML = c ? `<div class="card" style="background:var(--panel2)"><b>Passage sélectionné</b> <span class="mute small">${esc(name(c.track))} · mesure ${c.src + 1} · ${c.len} mes. ×${c.reps||1}</span>
-      <div class="row" style="margin-top:8px"><button class="sm" data-mv="-1">◀ 1 mesure</button><button class="sm" data-mv="1">1 mesure ▶</button><button class="sm" data-ln="-1">Piste ↑</button><button class="sm" data-ln="1">Piste ↓</button><button class="sm" data-dup>Dupliquer après</button><button class="sm" data-rm>Supprimer</button>
-      <label class="small mute">Volume <input type="range" min="0" max="1.5" step="0.01" value="${c.vol ?? 1}" data-cv style="width:120px"></label></div></div>` : '<p class="mute small">Clique un passage sur la grille pour le déplacer ou le modifier.</p>';
-    save();
+      <div class="row" style="margin-top:8px"><button class="sm" data-mv="-8">◀ 8 mesures</button><button class="sm" data-mv="-1">◀ 1</button><button class="sm" data-mv="1">1 ▶</button><button class="sm" data-mv="8">8 mesures ▶</button><button class="sm" data-ln="-1">Piste ↑</button><button class="sm" data-ln="1">Piste ↓</button><button class="sm" data-dup>Dupliquer après</button><button class="sm" data-rm>Supprimer</button></div>
+      <div class="row" style="margin-top:8px"><label class="small mute">Entrée <select data-cf="fin">${FADES.map(([v,n]) => `<option value="${v}"${(c.fin||0)==v?' selected':''}>${n}</option>`).join('')}</select></label><label class="small mute">Sortie <select data-cf="fout">${FADES.map(([v,n]) => `<option value="${v}"${(c.fout||0)==v?' selected':''}>${n}</option>`).join('')}</select></label>
+      <label class="small mute">Son <select data-cf="mode"><option value="full"${c.mode==='full'?' selected':''}>Complet</option><option value="nobass"${c.mode==='nobass'?' selected':''}>Sans les basses</option><option value="bassonly"${c.mode==='bassonly'?' selected':''}>Que les basses</option></select></label>
+      <label class="small mute">Volume <input type="range" min="0" max="1.5" step="0.01" value="${c.vol ?? 1}" data-cv style="width:110px"></label></div></div>` : '<p class="mute small">Clique un passage sur la grille pour le déplacer ou le modifier. Clique une case vide pour y placer le prochain.</p>';
+    warn(); save();
   };
-  $('#cAdd').onclick = () => { const id = $('#cT').value; if (!id) return; P.clips.push({track:id, src:+$('#cP').value, len:+$('#cL').value, reps:+$('#cR').value, mode:$('#cM').value, lane:+$('#cLn').value, at:Math.max(0, (+$('#cAt').value || 1) - 1), vol:1}); sel = P.clips.length - 1;
-    const c = P.clips[sel]; $('#cAt').value = c.at + c.len*c.reps + 1; draw(); };
-  $('#tpl').onclick = () => { const ts = tracks().filter(t => !t.manual); if (!ts.length) return toast('Le Studio a besoin de fichiers audio'); let a = ts[0], b = ts[1] || ts[0], best = -1;
-    for (const x of ts) for (const y of ts){ if (x === y) continue; const s = AU.score(x, y).s; if (s > best){ best = s; a = x; b = y; } }
-    const aa = A(a), bb = A(b);
-    P.bpm = Math.round((aa.bpm + bb.bpm)/2); $('#pBpm').value = P.bpm;
-    P.clips = [{track:a.id, src:0, len:8, reps:1, mode:'full', lane:0, at:0, vol:1}, {track:a.id, src:aa.drop, len:8, reps:2, mode:'nobass', lane:0, at:8, vol:1}, {track:b.id, src:bb.drop, len:8, reps:2, mode:'bassonly', lane:1, at:8, vol:1}, {track:b.id, src:bb.drop, len:16, reps:1, mode:'full', lane:1, at:24, vol:1}];
-    sel = null; draw(); toast('Exemple créé : intro de ' + a.name + ', puis mélange avec ' + b.name); };
+  const clip = (t, src, len, o = {}) => ({track: t.id, src, len, reps: 1, mode: 'full', lane: 0, at: 0, vol: 1, fin: 0, fout: 0, ...o});
+  $('#wGo').onclick = () => {
+    const ta = lib()[$('#wA').value], tb = lib()[$('#wB').value], m = $('#wT').value; if (!ta || (!tb && m !== 'ext')) return;
+    const a = A(ta), b = tb ? A(tb) : null; const f8 = v => Math.max(0, Math.floor(v/8)*8);
+    P.bpm = Math.round(a.bpm*2)/2; $('#pBpm').value = P.bpm; P.clips = [];
+    if (m === 'trans'){
+      const o = Math.min(f8(a.outro), f8(a.bars - 16)), lead = Math.max(0, o - 16), iB = Math.max(16, Math.min(32, f8(b.introEnd) || 16));
+      P.clips.push(clip(ta, lead, o - lead, {at:0, lane:0}));
+      P.clips.push(clip(ta, o, 8, {at:o - lead, lane:0}));
+      P.clips.push(clip(ta, o + 8, 8, {at:o - lead + 8, lane:0, mode:'nobass', fout:8}));
+      P.clips.push(clip(tb, 0, 8, {at:o - lead, lane:1, mode:'nobass', fin:8}));
+      P.clips.push(clip(tb, 8, iB - 8 + 16, {at:o - lead + 8, lane:1}));
+    } else if (m === 'echo'){
+      const o = Math.min(f8(a.outro), f8(a.bars - 8)), lead = Math.max(0, o - 16), d = f8(b.drop || b.introEnd || 0);
+      P.clips.push(clip(ta, lead, o - lead, {at:0, lane:0}));
+      P.clips.push(clip(ta, o, 8, {at:o - lead, lane:0, fout:4}));
+      P.clips.push(clip(tb, Math.max(0, d - 8), 8, {at:o - lead + 4, lane:1, mode:'nobass', fin:4}));
+      P.clips.push(clip(tb, d, 16, {at:o - lead + 12, lane:1}));
+    } else if (m === 'ext'){
+      P.clips.push(clip(ta, 0, 8, {at:0, lane:0, reps:2}));
+      P.clips.push(clip(ta, 0, Math.min(a.bars, f8(a.drop) + 16), {at:16, lane:0}));
+    } else {
+      const dA = f8(a.drop), dB = f8(b.drop);
+      P.clips.push(clip(ta, Math.max(0, dA - 8), 24, {at:0, lane:0}));
+      P.clips.push(clip(ta, dA + 16, 8, {at:24, lane:0, mode:'nobass', fout:8}));
+      P.clips.push(clip(tb, Math.max(0, dB - 8), 8, {at:24, lane:1, mode:'nobass', fin:8}));
+      P.clips.push(clip(tb, dB, 16, {at:32, lane:1}));
+    }
+    sel = null; draw(); toast('Édit créé. Clique « Écouter ».');
+  };
+  $('#cAdd').onclick = () => { const id = $('#cT').value; if (!id) return; const c = clip(lib()[id], +$('#cP').value, +$('#cL').value, {reps:+$('#cR').value, mode:$('#cM').value, lane:+$('#cLn').value, at:Math.max(0, (+$('#cAt').value || 1) - 1), fin:+$('#cFi').value, fout:+$('#cFo').value});
+    P.clips.push(c); sel = P.clips.length - 1; $('#cAt').value = c.at + c.len*c.reps + 1; draw(); };
   $('#pBpm').onchange = e => { const v = +e.target.value; if (v >= 60 && v <= 200){ P.bpm = v; draw(); } };
-  $('#lanes').addEventListener('click', e => { const c = e.target.closest('[data-ci]'); if (c){ sel = +c.dataset.ci; draw(); return; } const tr = e.target.closest('[data-lane]'); if (tr && !e.target.closest('input')){ const r = tr.getBoundingClientRect(), bw = parseFloat(getComputedStyle(tr.parentElement.parentElement).getPropertyValue('--bw')); const bar = Math.floor((e.clientX - r.left)/bw); $('#cAt').value = bar + 1; $('#cLn').value = tr.dataset.lane; sel = null; draw(); } });
+  $('#lanes').addEventListener('click', e => { const c = e.target.closest('[data-ci]'); if (c){ sel = +c.dataset.ci; draw(); return; } const tr = e.target.closest('[data-lane]'); if (tr && !e.target.closest('input')){ const r = tr.getBoundingClientRect(), bw = parseFloat($('#lanesIn').style.getPropertyValue('--bw')); const bar = Math.floor((e.clientX - r.left)/bw/8)*8; $('#cAt').value = bar + 1; $('#cLn').value = tr.dataset.lane; sel = null; draw(); toast('Prochain passage : piste ' + (+tr.dataset.lane + 1) + ', mesure ' + (bar + 1)); } });
   $('#lanes').addEventListener('input', e => { const g = e.target.closest('[data-lg]'); if (g){ P.lanes[+g.dataset.lg] = +g.value; save(); } });
   $('#clipEd').addEventListener('click', e => { const c = P.clips[sel]; if (!c) return; const t = e.target.closest('button'); if (!t) return;
     if (t.dataset.mv) c.at = Math.max(0, c.at + +t.dataset.mv); else if (t.dataset.ln) c.lane = Math.max(0, Math.min(3, c.lane + +t.dataset.ln)); else if (t.hasAttribute('data-dup')){ P.clips.push({...c, at: c.at + c.len*(c.reps||1)}); sel = P.clips.length - 1; } else if (t.hasAttribute('data-rm')){ P.clips.splice(sel, 1); sel = null; } draw(); });
+  $('#clipEd').addEventListener('change', e => { const c = P.clips[sel]; const f = e.target.closest('[data-cf]'); if (!c || !f) return; c[f.dataset.cf] = f.dataset.cf === 'mode' ? f.value : +f.value; draw(); });
   $('#clipEd').addEventListener('input', e => { if (e.target.matches('[data-cv]')){ P.clips[sel].vol = +e.target.value; save(); } });
   const missing = () => P.clips.filter(c => !hasBuf(c.track)).length;
-  const stop = () => { AU.stopProject(); playing = false; cancelAnimationFrame(raf); const h = $('#head'); if (h) h.style.display = 'none'; };
-  $('#pPlay').onclick = () => { if (!P.clips.length) return toast('Ajoute au moins un passage'); if (missing()) return toast('Recharge les fichiers des morceaux utilisés'); stop(); t0 = AU.playProject(P, 0); playing = true;
-    const tick = () => { const bw = parseFloat($('#lanes').firstElementChild.style.getPropertyValue('--bw')); const bar = (AU.ac().currentTime - t0)/(240/P.bpm); const h = $('#head'); if (!h) return; h.style.display = 'block'; h.style.left = (78 + bar*bw) + 'px'; if (bar > AU.projLen(P) + 0.5){ stop(); return; } raf = requestAnimationFrame(tick); }; tick(); };
+  const stop = () => { AU.stopProject(); cancelAnimationFrame(raf); const h = $('#head'); if (h) h.style.display = 'none'; };
+  const prep = async () => { $('#expBox').textContent = 'Mise au tempo des passages…'; await AU.prepareProject(P, f => $('#expBox').textContent = 'Mise au tempo des passages : ' + Math.round(f*100) + ' %'); $('#expBox').textContent = ''; };
+  $('#pPlay').onclick = async () => { if (!P.clips.length) return toast('Ajoute au moins un passage'); if (missing()) return toast('Recharge les fichiers des morceaux utilisés'); stop(); $('#pPlay').disabled = true; await prep(); $('#pPlay').disabled = false; t0 = AU.playProject(P);
+    const tick = () => { const lin = $('#lanesIn'); if (!lin) return; const bw = parseFloat(lin.style.getPropertyValue('--bw')); const bar = (AU.ac().currentTime - t0)/(240/P.bpm); const h = $('#head'); if (!h) return; h.style.display = 'block'; h.style.left = (78 + bar*bw) + 'px'; if (bar > AU.projLen(P) + 0.5){ stop(); return; } raf = requestAnimationFrame(tick); }; tick(); };
   $('#pStop').onclick = stop;
   $('#pClear').onclick = () => { if ($('#pClear').dataset.sure){ P.clips = []; sel = null; stop(); draw(); $('#pClear').textContent = 'Tout effacer'; delete $('#pClear').dataset.sure; } else { $('#pClear').dataset.sure = 1; $('#pClear').textContent = 'Confirmer l\'effacement'; } };
   $('#pExp').onclick = async () => {
     if (!P.clips.length) return toast('Ajoute au moins un passage'); if (missing()) return toast('Recharge les fichiers des morceaux utilisés');
     const dl = STANDALONE ? null : await cap('downloads'); if (!dl && !STANDALONE){ $('#expBox').textContent = 'L\'export n\'est pas disponible dans cette vue.'; return; }
-    stop(); $('#pExp').disabled = true;
-    if (STANDALONE){ try { $('#expBox').textContent = 'Préparation du fichier WAV…'; const buf = await AU.renderProject(P); saveLocal('premier-mix-edit-' + Math.round(P.bpm) + 'bpm.wav', AU.wav(buf)); $('#expBox').textContent = 'Fichier WAV téléchargé. Glisse-le dans rekordbox pour le jouer.'; S.stats.exports++; badge('studio'); save(); } catch(e){ $('#expBox').textContent = 'L\'export a échoué dans ce navigateur.'; } $('#pExp').disabled = false; return; } $('#expBox').textContent = 'Préparation du mix…';
-    try { const buf = await AU.renderProject(P); $('#expBox').textContent = 'Enregistrement (prend la durée du morceau, ' + fmt(buf.duration) + ')…';
-      const {blob, ext} = await AU.recordBuffer(buf, f => $('#expBox').textContent = 'Enregistrement : ' + Math.round(f*100) + ' %');
-      $('#expBox').textContent = 'Prêt. Confirme l\'enregistrement du fichier.';
-      await dl.save({filename: 'premier-mix-edit-' + Math.round(P.bpm) + 'bpm.' + ext, data: blob});
-      $('#expBox').textContent = 'Fichier enregistré. Glisse-le dans rekordbox pour le jouer.'; S.stats.exports++; badge('studio'); save();
+    stop(); $('#pExp').disabled = true; await prep();
+    try { $('#expBox').textContent = 'Mixage du morceau…'; const buf = await AU.renderProject(P);
+      if (STANDALONE){ saveLocal('premier-mix-edit-' + Math.round(P.bpm) + 'bpm.wav', AU.wav(buf)); $('#expBox').textContent = 'Fichier WAV téléchargé. Glisse-le dans rekordbox pour le jouer.'; }
+      else { $('#expBox').textContent = 'Enregistrement (prend la durée du morceau, ' + fmt(buf.duration) + ')…'; const {blob, ext} = await AU.recordBuffer(buf, f => $('#expBox').textContent = 'Enregistrement : ' + Math.round(f*100) + ' %'); $('#expBox').textContent = 'Prêt. Confirme l\'enregistrement du fichier.'; await dl.save({filename: 'premier-mix-edit-' + Math.round(P.bpm) + 'bpm.' + ext, data: blob}); $('#expBox').textContent = 'Fichier enregistré. Glisse-le dans rekordbox pour le jouer.'; }
+      S.stats.exports++; badge('studio'); save();
     } catch(e){ $('#expBox').textContent = e && e.code === 'declined' ? 'Enregistrement annulé.' : 'L\'export a échoué dans ce navigateur. Essaie avec Chrome ou Edge.'; }
     $('#pExp').disabled = false; };
-  bindReload(() => draw());
+  bindReload(() => VIEWS.studio());
   cleanup.push(stop);
+  if (!files().length){ $('#wGo').disabled = true; $('#cAdd').disabled = true; $('#wInfo').innerHTML = '<span class="chip mid">Le Studio a besoin de vrais fichiers audio : dépose-les dans la Bibliothèque.</span>'; }
   draw();
 };
 
